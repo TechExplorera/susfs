@@ -1,0 +1,100 @@
+--- a/fs/susfs.c
++++ b/fs/susfs.c
+@@ -30,9 +30,8 @@
+ #include "fuse/fuse_i.h"
+ #include "mount.h"
+ 
+-extern bool susfs_is_current_ksu_domain(void);
++#include <linux/susfs_mal.h>
+ extern void setup_selinux(const char *domain, struct cred *cred);
+-extern struct cred *ksu_cred;
+ extern int susfs_get_non_sus_mnt_id_from_mnt(struct mount *orig_mnt);
+ extern struct vfsmount *susfs_get_non_sus_vfsmnt_from_vfsmnt(struct vfsmount *vfsmnt);
+ 
+@@ -200,11 +199,20 @@
+ 		return NULL;
+ 	}
+ 
+-	setup_selinux("u:r:ksu:s0", cred);
++	{
++		const char *dom = susfs_manager_domain();
++		if (!dom) {
++			SUSFS_LOGE("no manager selinux domain; cannot switch\n");
++			abort_creds(cred);
++			abort_creds(orig_cred);
++			return NULL;
++		}
++		setup_selinux(dom, cred);
++	}
+ 	commit_creds(cred);
+ 
+-	if (!susfs_is_current_ksu_domain()) {
+-		SUSFS_LOGE("domain is not ksu, restoring the original creds\n");
++	if (!susfs_manager_is_current()) {
++		SUSFS_LOGE("domain is not manager, restoring the original creds\n");
+ 		commit_creds(orig_cred);
+ 		return NULL;
+ 	}
+@@ -322,8 +330,14 @@
+ 	struct path path;
+ 	struct inode *inode;
+ 	struct fuse_inode *fi = NULL;
+-	const struct cred *saved = override_creds(ksu_cred);
+-	int srcu_idx = srcu_read_lock(&susfs_srcu_sus_path_loop);
++	const struct cred *mgr_cred = susfs_manager_cred();
++	const struct cred *saved;
++	int srcu_idx;
++
++	if (!mgr_cred)
++		return;
++	saved = override_creds(mgr_cred);
++	srcu_idx = srcu_read_lock(&susfs_srcu_sus_path_loop);
+ 
+ 	list_for_each_entry_rcu(cursor, &LH_SUS_PATH_LOOP, list) {
+ 		if (!kern_path(cursor->target_pathname, 0, &path))
+@@ -1636,11 +1650,11 @@
+ 						break;
+ 					goto out_srcu_read_unlock;
+ 				case UID_ROOT_PROC_EXCEPT_SU_PROC:
+-					if (current_uid().val == 0 && !susfs_is_current_ksu_domain())
++					if (current_uid().val == 0 && !susfs_manager_is_current())
+ 						break;
+ 					goto out_srcu_read_unlock;
+ 				case UID_NON_SU_PROC:
+-					if (!susfs_is_current_ksu_domain())
++					if (!susfs_manager_is_current())
+ 						break;
+ 					goto out_srcu_read_unlock;
+ 				case UID_UMOUNTED_APP_PROC:
+@@ -2498,11 +2512,19 @@
+ 		return -ENOMEM;
+ 	}
+ 
+-	setup_selinux("u:r:ksu:s0", cred);
++	{
++		const char *dom = susfs_manager_domain();
++		if (!dom) {
++			SUSFS_LOGE("no manager domain; exiting the thread\n");
++			abort_creds(cred);
++			return -EINVAL;
++		}
++		setup_selinux(dom, cred);
++	}
+ 	commit_creds(cred);
+ 
+-	if (!susfs_is_current_ksu_domain()) {
+-		SUSFS_LOGE("domain is not ksu, exiting the thread\n");
++	if (!susfs_manager_is_current()) {
++		SUSFS_LOGE("domain is not manager, exiting the thread\n");
+ 		return -EINVAL;
+ 	}
+ 
+@@ -2540,7 +2562,7 @@
+ //   so that we do not block there and reduce the risk of time side channel as much as possible.
+ struct work_struct susfs_extra_works;
+ static void susfs_run_extra_works(struct work_struct *work) {
+-	if (!ksu_cred)
++	if (!susfs_manager_cred())
+ 		return;
+ #ifdef CONFIG_KSU_SUSFS_SUS_PATH
+ 	susfs_run_sus_path_loop();

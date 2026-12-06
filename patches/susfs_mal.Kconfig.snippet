@@ -1,0 +1,14 @@
+# Optional: append inside the "KernelSU - SUSFS" menu in kernel/Kconfig
+# (or any Kconfig sourced by the build). The MAL compiles fine without it;
+# the symbol simply defaults to disabled.
+
+config SUSFS_MAL_STANDALONE
+	bool "SUSFS MAL: allow driving SUSFS without a registered manager"
+	depends on KSU_SUSFS
+	default n
+	help
+	  When no root manager has registered with the SUSFS Manager
+	  Abstraction Layer, allow a trusted root daemon to drive SUSFS
+	  through /dev/susfs. Commands are accepted only from a process with
+	  CAP_SYS_ADMIN in the initial user namespace and inside the initial
+	  PID namespace. Leave disabled unless you run SUSFS manager-less.
